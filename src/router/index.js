@@ -21,6 +21,12 @@ const router = createRouter({
       name: 'login',
       component: Login
     },
+    //独立的注册页面路由
+    {
+      path: '/register',
+      name: 'register',
+      component: () => import('../views/Register.vue')
+    },
     {
       path: '/layout',
       name: 'layout',
@@ -37,7 +43,8 @@ const router = createRouter({
         { path: 'student-manage', name: 'student-manage', component: StudentManage },
         { path: 'parent-manage', name: 'parent-manage', component: ParentManage },
         { path: 'class-manage', name: 'class-manage', component: ClassManage },
-        { path: 'dept-manage', name: 'dept-manage', component: DeptManage }
+        { path: 'dept-manage', name: 'dept-manage', component: DeptManage },
+        { path: 'fee', name: 'FeeManage', component: () => import('../views/FeeManage.vue') }
       ]
     }
   ]

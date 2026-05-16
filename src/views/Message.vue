@@ -2,27 +2,29 @@
   <div class="chat-container">
     <div class="chat-sidebar">
       <div class="sidebar-header">
-        <el-input v-model="searchKey" placeholder="搜索联系人..." prefix-icon="Search" clearable />
+        <el-input v-model="searchKey" placeholder="搜索联系人..." prefix-icon="Search" clearable class="flat-input" />
       </div>
 
       <el-scrollbar class="contact-list">
-        <div class="group-title" v-if="sortedGroups.length > 0">我的班级群</div>
+        <div class="group-title" v-if="sortedGroups.length > 0">班级交流群</div>
         <div
             v-for="group in sortedGroups"
             :key="group.id"
             :class="['contact-item', activeChat?.id === group.id ? 'active' : '']"
             @click="selectChat(group)"
         >
-          <div class="avatar group-avatar">群</div>
+          <el-badge :value="getGroupUnreadCount(group)" :hidden="getGroupUnreadCount(group) === 0" class="badge-item">
+            <div class="avatar group-avatar"><el-icon><ChatLineSquare /></el-icon></div>
+          </el-badge>
           <div class="contact-info">
             <div class="contact-name">
               {{ group.name }}
-              <span class="member-count" v-if="group.memberCount">({{ group.memberCount }}人)</span>
+              <span class="member-count" v-if="group.memberCount">({{ group.memberCount }})</span>
             </div>
           </div>
         </div>
 
-        <div class="group-title" style="margin-top: 15px;" v-if="users.length > 0">👤 私聊联系人</div>
+        <div class="group-title" style="margin-top: 15px;" v-if="filteredUsers.length > 0">私聊联系人</div>
         <div
             v-for="user in filteredUsers"
             :key="user.id"
@@ -32,7 +34,6 @@
           <el-badge :value="getUnreadCount(user)" :hidden="getUnreadCount(user) === 0" class="badge-item">
             <div class="avatar user-avatar">{{ user.name.charAt(0) }}</div>
           </el-badge>
-
           <div class="contact-info">
             <div class="contact-name">{{ user.name }}</div>
           </div>
@@ -41,6 +42,10 @@
     </div>
 
     <div class="chat-main" v-if="activeChat">
+      <div class="chat-header">
+        <span class="chat-title">{{ activeChat.name }}</span>
+      </div>
+
       <el-scrollbar class="message-area" ref="scrollbarRef">
         <div class="message-list">
           <div
@@ -52,27 +57,45 @@
               {{ (msg.senderName || msg.sender || '某').charAt(0) }}
             </div>
 
-            <div class="message-content" style="display: flex; align-items: flex-end;">
+            <div class="message-content">
+              <div class="message-header" :class="{'me-header': msg.senderId === myUniqueId}">
+                <span class="sender-name" v-if="msg.senderId !== myUniqueId">{{ msg.senderName || msg.sender }}</span>
+                <span class="chat-time">{{ formatChatTime(msg.sendTime) }}</span>
+                <span v-if="msg.senderId === myUniqueId && msg.chatType === 'PRIVATE'" class="read-status" :class="{'is-read': msg.isRead === 1 || msg.isRead === '1'}">
+                  {{ (msg.isRead === 1 || msg.isRead === '1') ? '已读' : '未读' }}
+                </span>
+              </div>
 
-              <span
-                  v-if="msg.senderId === myUniqueId && msg.chatType === 'PRIVATE'"
-                  class="read-status"
-                  :class="{'is-read': msg.isRead === 1 || msg.isRead === '1'}"
-              >
-                {{ (msg.isRead === 1 || msg.isRead === '1') ? '已读' : '未读' }}
-              </span>
+              <div class="bubble" v-if="!msg.msgType || msg.msgType === 'TEXT'">{{ msg.content }}</div>
 
-              <div>
-                <div class="sender-name" v-if="msg.senderId !== myUniqueId">{{ msg.senderName || msg.sender }}</div>
-                <div class="bubble" v-if="!msg.msgType || msg.msgType === 'TEXT'">{{ msg.content }}</div>
-
-                <div v-else style="margin-top: 5px;">
-                  <el-image
-                      :src="msg.content"
-                      :preview-src-list="[msg.content]"
-                      style="max-width: 200px; border-radius: 8px; cursor: pointer; border: 1px solid #ebeef5;"
-                  />
+              <div v-else-if="msg.msgType === 'FEE'" class="fee-card" :class="{'is-paid': checkIsPaid(msg)}">
+                <div class="fee-card-top">
+                  <div class="fee-icon">¥</div>
+                  <div class="fee-info">
+                    <div class="fee-title">{{ JSON.parse(msg.content).title }}</div>
+                    <div class="fee-amount">￥{{ JSON.parse(msg.content).amount }}</div>
+                  </div>
                 </div>
+                <div class="fee-card-bottom">
+                  <template v-if="currentUser.role === 'parent'">
+                    <el-button v-if="!checkIsPaid(msg)" type="primary" size="small" class="flat-btn w-full" @click="handleRealPay(msg)">立即支付</el-button>
+                    <span v-else class="paid-text"><el-icon><Select /></el-icon> 支付完成</span>
+                  </template>
+
+                  <template v-else-if="currentUser.role === 'student'">
+                    <span style="font-size: 13px; color: #fa8c16; font-weight: bold; display: flex; align-items: center; gap: 5px;">
+                      <el-icon><Bell /></el-icon> 请提醒家长完成缴费
+                    </span>
+                  </template>
+
+                  <template v-else>
+                    <span class="view-detail" @click="router.push('/layout/fee')">查看缴费进度 <el-icon><ArrowRight /></el-icon></span>
+                  </template>
+                </div>
+              </div>
+
+              <div v-else class="image-bubble">
+                <el-image :src="msg.content" :preview-src-list="[msg.content]" class="chat-image" />
               </div>
             </div>
 
@@ -84,51 +107,102 @@
       </el-scrollbar>
 
       <div class="chat-footer">
-        <el-input
-            v-model="inputText"
-            type="textarea"
-            :rows="4"
-            placeholder="请输入消息... "
-            resize="none"
-            @keydown.enter.prevent="sendMessage"
-        />
-
         <div class="action-bar">
-          <span class="tip">按 Enter 键快速发送文字</span>
-
-          <el-upload
-              action="http://localhost:8080/file/upload"
-              :show-file-list="false"
-              :on-success="handleImageSuccess"
-              accept="image/*"
-              style="margin-right: 15px;"
-          >
-            <el-button type="success" plain>发送图片</el-button>
+          <el-upload action="http://localhost:8080/file/upload" :show-file-list="false" :on-success="handleImageSuccess" accept="image/*">
+            <el-button class="tool-btn"><el-icon><Picture /></el-icon> 图片</el-button>
           </el-upload>
 
-          <el-button type="primary" @click="sendMessage">发送消息</el-button>
+          <el-button v-if="activeChat?.type === 'GROUP' && currentUser.role === 'headmaster'" class="tool-btn text-warning" @click="openFeeDialog">
+            <el-icon><Money /></el-icon> 发起收款
+          </el-button>
+        </div>
+
+        <el-input v-model="inputText" type="textarea" :rows="3" placeholder="输入内容..." resize="none" class="flat-textarea" @keydown.enter.prevent="sendMessage" />
+
+        <div class="send-action">
+          <span class="tip">Enter 发送</span>
+          <el-button type="primary" class="flat-btn" @click="sendMessage">发送</el-button>
         </div>
       </div>
-
     </div>
 
     <div class="chat-main empty-state" v-else>
-      <div class="empty-icon">💬</div>
-      <p>请在左侧选择一个群聊或联系人开始交流</p>
+      <el-icon class="empty-icon"><ChatDotRound /></el-icon>
+      <p>选择联系人开始沟通</p>
     </div>
   </div>
+
+  <el-dialog v-model="feeDialogVisible" title="发起班级群收款" width="580px" class="modern-dialog" destroy-on-close>
+    <div class="fee-form-container">
+      <div class="fee-row">
+        <span class="fee-label">收款名目</span>
+        <el-input v-model="feeForm.title" placeholder="如：班级活动经费" class="flat-input" />
+      </div>
+
+      <div class="fee-row">
+        <span class="fee-label">收款模式</span>
+        <el-radio-group v-model="feeForm.feeType" class="flat-radio">
+          <el-radio-button label="UNIFORM">统一金额</el-radio-button>
+          <el-radio-button label="INDIVIDUAL">按人填金额</el-radio-button>
+        </el-radio-group>
+      </div>
+
+      <div class="fee-row">
+        <span class="fee-label">参与人员</span>
+        <el-radio-group v-model="feeForm.targetType" class="flat-radio">
+          <el-radio-button label="ALL">全体学生</el-radio-button>
+          <el-radio-button label="PARTIAL">部分学生</el-radio-button>
+        </el-radio-group>
+      </div>
+
+      <div v-if="feeForm.targetType === 'PARTIAL'" class="target-selection">
+        <div class="selection-title">请选择需要缴费的学生：</div>
+        <el-checkbox-group v-model="feeForm.selectedStudents" class="flat-checkbox-group">
+          <el-checkbox v-for="stu in currentClassStudents" :key="stu.studentId" :label="stu.studentId" border>
+            {{ stu.name }}
+          </el-checkbox>
+        </el-checkbox-group>
+      </div>
+
+      <div class="amount-setting-area">
+        <div v-if="feeForm.feeType === 'UNIFORM'" class="fee-row align-center">
+          <span class="fee-label">单人金额(元)</span>
+          <el-input-number v-model="feeForm.uniformAmount" :min="0.01" :precision="2" :step="10" class="flat-input-number" />
+        </div>
+
+        <div v-else class="individual-amount-list">
+          <div class="selection-title">请为下列学生设置独立金额：</div>
+          <div class="individual-row" v-for="stu in activeStudentsForFee" :key="stu.studentId">
+            <span class="stu-name">{{ stu.name }}</span>
+            <el-input-number v-model="feeForm.individualAmounts[stu.studentId]" :min="0" :precision="2" :controls="false" placeholder="输入金额" class="flat-input-number w-120" />
+          </div>
+          <div v-if="activeStudentsForFee.length === 0" class="text-hint">请先在上方选择参与人员</div>
+        </div>
+      </div>
+    </div>
+
+    <template #footer>
+      <div class="dialog-footer-layout">
+        <div class="total-display">总计：<span class="total-number">￥{{ calculatedTotalFee }}</span></div>
+        <div>
+          <el-button class="flat-btn" @click="feeDialogVisible = false">取消</el-button>
+          <el-button type="primary" class="flat-btn" @click="submitFeeTask" :loading="isSubmitting" :disabled="calculatedTotalFee <= 0">确认发起</el-button>
+        </div>
+      </div>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted, computed, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import { Search, ChatLineSquare, Picture, Money, Select, ArrowRight, ChatDotRound, Bell } from '@element-plus/icons-vue'
 
+const router = useRouter()
 const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
-
-//修复路由血案：班主任的通信底层身份依然是教师，必须强制归一化为 'teacher'
 const chatRole = currentUser.role === 'headmaster' ? 'teacher' : currentUser.role
-// 生成唯一的通信证
 const myUniqueId = `${chatRole}_${currentUser.userId}`
 
 const searchKey = ref('')
@@ -138,58 +212,238 @@ const activeChat = ref(null)
 const messages = ref([])
 const inputText = ref('')
 let ws = null
-
 const scrollbarRef = ref(null)
 
-//新增：计算某个联系人发给我，但我还没看的消息数量
+const feeDialogVisible = ref(false)
+const isSubmitting = ref(false)
+const allStudentsDict = ref([])
+
+// ================= 群聊未读(高水位线)机制 =================
+const groupReadRecordKey = `group_read_${myUniqueId}`
+const groupReadMap = reactive(JSON.parse(localStorage.getItem(groupReadRecordKey) || '{}'))
+
+const saveGroupReadRecord = (groupId) => {
+  const groupMsgs = messages.value.filter(m => m.chatType === 'GROUP' && m.targetId === String(groupId))
+  if (groupMsgs.length > 0) {
+    const latestMsg = groupMsgs[groupMsgs.length - 1]
+    const time = latestMsg.sendTime ? new Date(latestMsg.sendTime).getTime() : new Date().getTime()
+    groupReadMap[groupId] = time
+    localStorage.setItem(groupReadRecordKey, JSON.stringify(groupReadMap))
+  }
+}
+
+const getGroupUnreadCount = (group) => {
+  const lastReadTime = groupReadMap[group.id] || 0
+  return messages.value.filter(m => {
+    if (m.chatType !== 'GROUP' || m.targetId !== String(group.id)) return false
+    if (m.senderId === myUniqueId) return false
+    const msgTime = m.sendTime ? new Date(m.sendTime).getTime() : new Date().getTime()
+    return msgTime > lastReadTime
+  }).length
+}
+
+// ================= 🌟 真实支付宝支付与状态回显逻辑 =================
+const myPaidTaskIds = ref(new Set())
+const myFeeRecordsMap = ref(new Map()) // 核心新增：专门用来缓存自己的流水记录
+
+const loadMyFeeStatus = async () => {
+  if (currentUser.role === 'parent') {
+    try {
+      const res = await axios.get(`http://localhost:8080/fee/myRecords/${currentUser.userId}`)
+      res.data.forEach(r => {
+        // 将 taskId 作为键，完整的记录实体存起来
+        myFeeRecordsMap.value.set(r.taskId, r)
+        // 渲染绿色“支付完成”角标
+        if (r.payStatus === 1 || r.payStatus === '1') {
+          myPaidTaskIds.value.add(r.taskId)
+        }
+      })
+    } catch (error) {
+      console.error('同步缴费状态失败', error)
+    }
+  }
+}
+
+const checkIsPaid = (msg) => {
+  if (msg.msgType !== 'FEE') return false
+  try {
+    const content = JSON.parse(msg.content)
+    return myPaidTaskIds.value.has(content.taskId)
+  } catch (e) {
+    return false
+  }
+}
+
+const handleRealPay = (msg) => {
+  try {
+    const content = JSON.parse(msg.content)
+    // 🌟 核心匹配：从刚才拉取的缓存库中，精准找到专属于这个家长的真实数据库流水记录
+    const record = myFeeRecordsMap.value.get(content.taskId)
+
+    if (!record) {
+      ElMessage.warning('系统暂未生成您的专属账单流水，或您无需参与此缴费')
+      return
+    }
+
+    // 提取真正的数据库主键 (适配你的 FeeRecord 实体类字段，如 recordId 或 id)
+    const recordId = record.recordId || record.id
+    const amount = record.actualAmount || content.amount // 优先取数据库里针对此人动态计算的真实应付金额
+    const title = content.title || '班级系统缴费'
+
+    if (!recordId) {
+      ElMessage.error('缺失底层流水账单主键，无法拉起收银台')
+      return
+    }
+
+    // 拼接后端支付宝沙箱接口，并进行安全的 URL 编码
+    const payUrl = `http://localhost:8080/alipay/pay?recordId=${recordId}&amount=${amount}&title=${encodeURIComponent(title)}`
+
+    // 抛弃所有的 Axios，将控制权交给支付宝页面！
+    window.location.href = payUrl
+
+  } catch (e) {
+    ElMessage.error('账单数据解析异常')
+  }
+}
+
+// ================= 发起收款与表单逻辑 =================
+const feeForm = reactive({
+  title: '',
+  feeType: 'UNIFORM',
+  targetType: 'ALL',
+  uniformAmount: 100,
+  selectedStudents: [],
+  individualAmounts: {}
+})
+
+const currentClassStudents = computed(() => {
+  if (!activeChat.value || activeChat.value.type !== 'GROUP') return []
+  return allStudentsDict.value.filter(s => s.classId === parseInt(activeChat.value.id))
+})
+
+const activeStudentsForFee = computed(() => {
+  if (feeForm.targetType === 'ALL') return currentClassStudents.value
+  return currentClassStudents.value.filter(s => feeForm.selectedStudents.includes(s.studentId))
+})
+
+const calculatedTotalFee = computed(() => {
+  let total = 0
+  if (feeForm.feeType === 'UNIFORM') {
+    total = activeStudentsForFee.value.length * feeForm.uniformAmount
+  } else {
+    activeStudentsForFee.value.forEach(stu => {
+      total += (feeForm.individualAmounts[stu.studentId] || 0)
+    })
+  }
+  return total.toFixed(2)
+})
+
+const openFeeDialog = () => {
+  feeForm.title = ''
+  feeForm.feeType = 'UNIFORM'
+  feeForm.targetType = 'ALL'
+  feeForm.uniformAmount = 100
+  feeForm.selectedStudents = []
+  feeForm.individualAmounts = {}
+  feeDialogVisible.value = true
+}
+
+const submitFeeTask = async () => {
+  if (!feeForm.title.trim()) return ElMessage.warning('请输入收款名目')
+  if (activeStudentsForFee.value.length === 0) return ElMessage.warning('至少需要选择一名参与人员')
+
+  const payloadDetails = activeStudentsForFee.value.map(stu => ({
+    studentId: stu.studentId,
+    amount: feeForm.feeType === 'UNIFORM' ? feeForm.uniformAmount : (feeForm.individualAmounts[stu.studentId] || 0)
+  })).filter(item => item.amount > 0)
+
+  if (payloadDetails.length === 0) return ElMessage.warning('收款总额不能为0')
+
+  isSubmitting.value = true
+  try {
+    const res = await axios.post('http://localhost:8080/fee/createAdvanced', {
+      title: feeForm.title,
+      classId: activeChat.value.id,
+      initiatorId: currentUser.userId,
+      feeType: feeForm.feeType,
+      targetType: feeForm.targetType,
+      details: payloadDetails
+    })
+
+    if (res.data.code === 200) {
+      const feeContent = JSON.stringify({
+        title: feeForm.title,
+        amount: feeForm.feeType === 'UNIFORM' ? feeForm.uniformAmount : '按人独立核算',
+        taskId: res.data.taskId
+      })
+
+      ws.send(JSON.stringify({
+        chatType: 'GROUP',
+        targetId: activeChat.value.id,
+        senderId: myUniqueId,
+        senderName: currentUser.userName || currentUser.name || '班主任',
+        msgType: 'FEE',
+        content: feeContent
+      }))
+
+      ElMessage.success('收款发布成功')
+      feeDialogVisible.value = false
+    } else {
+      ElMessage.error(res.data.msg || '发布失败')
+    }
+  } catch (error) {
+    ElMessage.error('发布失败，请检查网络服务')
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+// ================= 聊天与基础通讯逻辑 =================
 const getUnreadCount = (user) => {
   return messages.value.filter(m => m.chatType === 'PRIVATE' && m.senderId === user.id && m.targetId === myUniqueId && (m.isRead === 0 || m.isRead === '0')).length
 }
 
-//获取通讯录 (调用我们刚写的后端智能接口)
-const loadContacts = async () => {
+const loadContactsAndGlobal = async () => {
   try {
     const res = await axios.get(`http://localhost:8080/chat/contacts?role=${currentUser.role}&userId=${currentUser.userId}`)
     groups.value = res.data.groups || []
+    users.value = (res.data.users || []).filter(u => u.id !== myUniqueId)
 
-    // 过滤掉自己，不能自己跟自己私聊
-    const allUsers = res.data.users || []
-    users.value = allUsers.filter(u => u.id !== myUniqueId)
-
-    // 默认选中第一个群聊
-    if (groups.value.length > 0) {
-      activeChat.value = groups.value[0]
-    }
+    const stuRes = await axios.get('http://localhost:8080/score/students')
+    allStudentsDict.value = stuRes.data.data || stuRes.data || []
   } catch (error) {
-    ElMessage.error('加载通讯录失败')
+    console.error('基础数据加载失败')
   }
 }
 
-// 获取历史聊天记录
 const loadHistory = async () => {
   try {
-    const res = await axios.get('http://localhost:8080/chat/history')
-    // 将数据库传来的 sender 统一映射为前端需要的 senderName
-    messages.value = res.data.map(m => ({
-      ...m,
-      senderName: m.sender || '未知' // 如果没有 senderName，就用 sender
-    }))
+    const groupIds = groups.value.map(g => g.id).join(',')
+    const res = await axios.get('http://localhost:8080/chat/history', { params: { myUniqueId, classIds: groupIds } })
+    messages.value = res.data.map(m => ({ ...m, senderName: m.sender || '未知' }))
     scrollToBottom()
-  } catch (error) {
-    console.error('加载历史记录失败', error)
-  }
+
+    if (!activeChat.value && groups.value.length > 0) {
+      activeChat.value = groups.value[0]
+      saveGroupReadRecord(activeChat.value.id)
+    }
+  } catch (error) {}
 }
 
-//核心过滤逻辑：从成千上万条总记录中，只挑出属于当前聊天窗口的消息
+const formatChatTime = (timeStr) => {
+  if (!timeStr) return '';
+  const date = new Date(timeStr);
+  const isToday = date.toDateString() === new Date().toDateString();
+  const time = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  return isToday ? time : `${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getDate().toString().padStart(2, '0')} ${time}`;
+}
+
 const currentChatMessages = computed(() => {
   if (!activeChat.value) return []
-
   return messages.value.filter(msg => {
     if (activeChat.value.type === 'GROUP') {
-      // 过滤群聊：类型必须是GROUP，且目标ID必须是当前群ID
       return msg.chatType === 'GROUP' && msg.targetId === String(activeChat.value.id)
     } else {
-      // 过滤私聊：必须是我发给他的，或者他发给我的
       const isMeToTarget = msg.senderId === myUniqueId && msg.targetId === String(activeChat.value.id)
       const isTargetToMe = msg.senderId === String(activeChat.value.id) && msg.targetId === myUniqueId
       return msg.chatType === 'PRIVATE' && (isMeToTarget || isTargetToMe)
@@ -197,368 +451,259 @@ const currentChatMessages = computed(() => {
   })
 })
 
-//群聊智能置顶
 const sortedGroups = computed(() => {
   const list = [...groups.value]
   list.forEach(g => {
     let lastIndex = -1
-    // 倒序遍历消息库，找到最后一条属于这个群的消息
     for (let i = messages.value.length - 1; i >= 0; i--) {
-      const m = messages.value[i]
-      if (m.chatType === 'GROUP' && m.targetId === String(g.id)) {
-        lastIndex = i
-        break
-      }
+      if (messages.value[i].chatType === 'GROUP' && messages.value[i].targetId === String(g.id)) { lastIndex = i; break; }
     }
-    g.lastMsgIndex = lastIndex // 记录位置索引
+    g.lastMsgIndex = lastIndex
   })
-  // 按索引降序排列 (新消息索引大，排在前面；没聊过天的 lastIndex 是 -1，沉在底端)
-  list.sort((a, b) => b.lastMsgIndex - a.lastMsgIndex)
-  return list
+  return list.sort((a, b) => b.lastMsgIndex - a.lastMsgIndex)
 })
 
-//私聊联系人智能置顶 & 搜索过滤
 const filteredUsers = computed(() => {
   const list = [...users.value]
   list.forEach(u => {
     let lastIndex = -1
-    // 倒序遍历消息库，找到最后一条属于我和他之间的私聊消息
     for (let i = messages.value.length - 1; i >= 0; i--) {
       const m = messages.value[i]
-      if (m.chatType === 'PRIVATE' &&
-          ((m.senderId === myUniqueId && m.targetId === u.id) ||
-              (m.senderId === u.id && m.targetId === myUniqueId))) {
-        lastIndex = i
-        break
-      }
+      if (m.chatType === 'PRIVATE' && ((m.senderId === myUniqueId && m.targetId === u.id) || (m.senderId === u.id && m.targetId === myUniqueId))) { lastIndex = i; break; }
     }
     u.lastMsgIndex = lastIndex
   })
-
-  // 按索引降序排列 (越晚聊天的人，排得越靠上)
   list.sort((a, b) => b.lastMsgIndex - a.lastMsgIndex)
-
-  // 排序完成后，再应用顶部的搜索过滤
-  if (searchKey.value) {
-    return list.filter(u => u.name.includes(searchKey.value))
-  }
+  if (searchKey.value) return list.filter(u => u.name.includes(searchKey.value))
   return list
 })
 
-//点开联系人时，如果有未读，瞬间发回执并消灭小红点
 const selectChat = (chat) => {
   activeChat.value = chat
   scrollToBottom()
 
   if (chat.type === 'PRIVATE' && getUnreadCount(chat) > 0) {
-    // 前端本地立马标记为已读
-    messages.value.forEach(m => {
-      if (m.senderId === chat.id && m.targetId === myUniqueId) m.isRead = 1
-    })
-    // 悄悄给后端和原发送人发一个“已读回执”
-    if (ws) {
-      ws.send(JSON.stringify({ type: 'READ_ACK', targetId: chat.id, senderId: myUniqueId }))
-    }
+    messages.value.forEach(m => { if (m.senderId === chat.id && m.targetId === myUniqueId) m.isRead = 1 })
+    if (ws) ws.send(JSON.stringify({ type: 'READ_ACK', targetId: chat.id, senderId: myUniqueId }))
+  } else if (chat.type === 'GROUP') {
+    saveGroupReadRecord(chat.id)
   }
 }
 
-// 初始化高级 WebSocket 路由器
-// 收到新消息或回执时的最强处理
 const initWebSocket = () => {
   if (!myUniqueId) return
   ws = new WebSocket(`ws://localhost:8080/chat/${myUniqueId}`)
-
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data)
-
-    // 如果收到的是隐形的“已读回执”
     if (msg.type === 'READ_ACK') {
-      messages.value.forEach(m => {
-        // 如果是我发给对方的，且对方是这次点开回执的人，通通变成已读！
-        if (m.senderId === myUniqueId && m.targetId === msg.senderId) {
-          m.isRead = 1
-        }
-      })
-      return // 不渲染这条隐形消息
+      messages.value.forEach(m => { if (m.senderId === myUniqueId && m.targetId === msg.senderId) m.isRead = 1 })
+      return
     }
-
-    // 如果收到的是正常的聊天消息
-    // 如果对方给我发消息，而我正好停留在跟他的聊天窗口里：直接秒读！
     if (msg.chatType === 'PRIVATE' && activeChat.value && activeChat.value.id === msg.senderId) {
       msg.isRead = 1
       ws.send(JSON.stringify({ type: 'READ_ACK', targetId: msg.senderId, senderId: myUniqueId }))
     } else {
       msg.isRead = parseInt(msg.isRead || 0)
     }
-
     messages.value.push(msg)
     scrollToBottom()
+
+    if (msg.chatType === 'GROUP' && activeChat.value && activeChat.value.id == msg.targetId) {
+      saveGroupReadRecord(msg.targetId)
+    }
   }
 }
 
-//发消息时，打上初始标记
 const sendMessage = () => {
   if (!inputText.value.trim() || !activeChat.value) return
-  const payload = {
+  ws.send(JSON.stringify({
     type: 'CHAT',
     chatType: activeChat.value.type,
     targetId: String(activeChat.value.id),
     senderId: myUniqueId,
-    senderName: currentUser.userName,
+    senderName: currentUser.userName || currentUser.name || '未知发送人',
     content: inputText.value,
-    msgType: 'TEXT', //这里明确说明是发文字
+    msgType: 'TEXT',
     isRead: 0
-  }
-  ws.send(JSON.stringify(payload))
+  }))
   inputText.value = ''
 }
 
-// 新增：图片传到服务器成功后，拿到 URL，伪装成一条消息发送出去！
 const handleImageSuccess = (res) => {
   if (res.code === 200 && activeChat.value) {
-    const payload = {
+    ws.send(JSON.stringify({
       type: 'CHAT',
       chatType: activeChat.value.type,
       targetId: String(activeChat.value.id),
       senderId: myUniqueId,
-      senderName: currentUser.userName,
-      content: res.url, // 这里的内容变成了服务器发回来的图片网络地址
-      msgType: 'IMAGE', //这里明确说明是发图片
+      senderName: currentUser.userName || currentUser.name || '未知发送人',
+      content: res.url,
+      msgType: 'IMAGE',
       isRead: 0
-    }
-    ws.send(JSON.stringify(payload))
-  } else {
-    ElMessage.error('图片上传失败')
+    }))
   }
 }
 
 const scrollToBottom = () => {
   nextTick(() => {
     const scrollWrap = scrollbarRef.value?.wrapRef
-    if (scrollWrap) {
-      scrollWrap.scrollTop = scrollWrap.scrollHeight
-    }
+    if (scrollWrap) scrollWrap.scrollTop = scrollWrap.scrollHeight
   })
 }
 
 onMounted(async () => {
-  await loadContacts()
+  await loadContactsAndGlobal()
   await loadHistory()
+  await loadMyFeeStatus()
   initWebSocket()
 })
 
-onUnmounted(() => {
-  if (ws) ws.close()
-})
+onUnmounted(() => { if (ws) ws.close() })
 </script>
 
 <style scoped>
-/* 整个聊天容器：充满卡片 */
+/*基础框架*/
 .chat-container {
   display: flex;
-  height: calc(100vh - 120px);
-  background-color: #fff;
-  border-radius: 8px;
-  box-shadow: 0 2px 12px 0 rgba(0,0,0,0.1);
+  height: calc(100vh - 100px);
+  background-color: #ffffff;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  box-shadow: none;
   overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
-/* 左侧通讯录面板 */
 .chat-sidebar {
-  width: 260px;
-  background-color: #f5f7fa;
-  border-right: 1px solid #e4e7ed;
+  width: 280px;
+  background-color: #fafafa;
+  border-right: 1px solid #ebeef5;
   display: flex;
   flex-direction: column;
 }
 
-.sidebar-header {
-  padding: 15px;
-  background-color: #f5f7fa;
-  border-bottom: 1px solid #e4e7ed;
-}
+.sidebar-header { padding: 15px; }
+.flat-input :deep(.el-input__wrapper) { border-radius: 2px; box-shadow: 0 0 0 1px #dcdfe6 inset; }
+.flat-input :deep(.el-input__wrapper:hover), .flat-input :deep(.el-input__wrapper.is-focus) { box-shadow: 0 0 0 1px #1890ff inset; }
 
-.contact-list {
-  flex: 1;
-}
+.group-title { font-size: 12px; color: #8c8c8c; padding: 10px 15px 5px; font-weight: 500; }
+.contact-item { display: flex; align-items: center; padding: 12px 15px; cursor: pointer; transition: background 0.2s; }
+.contact-item:hover { background-color: #f0f2f5; }
+.contact-item.active { background-color: #e6f7ff; border-right: 3px solid #1890ff; }
 
-.group-title {
-  font-size: 13px;
-  color: #909399;
-  padding: 10px 15px 5px;
-}
+.badge-item { display: flex; }
 
-.contact-item {
-  display: flex;
-  align-items: center;
-  padding: 12px 15px;
-  cursor: pointer;
-  transition: background-color 0.2s;
-}
-
-.contact-item:hover {
-  background-color: #ebeef5;
-}
-
-.contact-item.active {
-  background-color: #e6f1fc;
-}
-
-.avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  font-weight: bold;
-  font-size: 16px;
-  flex-shrink: 0;
-}
-
-.group-avatar { background-color: #409EFF; }
-.user-avatar { background-color: #67C23A; }
-.msg-avatar { background-color: #909399; width: 36px; height: 36px; border-radius: 4px; }
+/* 微信风格微圆角头像 */
+.avatar { width: 40px; height: 40px; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 14px; flex-shrink: 0; }
+.group-avatar { background-color: #1890ff; }
+.user-avatar { background-color: #52c41a; }
+.msg-avatar { background-color: #bfbfbf; width: 38px; height: 38px; border-radius: 4px; }
 .msg-avatar.me { background-color: #409EFF; }
 
-.contact-info {
-  margin-left: 12px;
-  flex: 1;
-  overflow: hidden;
-}
+.contact-info { margin-left: 12px; flex: 1; overflow: hidden; }
+.contact-name { font-size: 14px; color: #262626; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.member-count { color: #8c8c8c; font-size: 12px; margin-left: 4px; }
 
-.contact-name {
-  font-size: 14px;
-  color: #303133;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
+/* 聊天主区 */
+.chat-main { flex: 1; display: flex; flex-direction: column; background-color: #ffffff; }
+.empty-state { align-items: center; justify-content: center; color: #bfbfbf; }
+.empty-icon { font-size: 40px; margin-bottom: 15px; color: #d9d9d9; }
+.chat-header { height: 50px; padding: 0 20px; display: flex; align-items: center; border-bottom: 1px solid #ebeef5; }
+.chat-title { font-size: 15px; font-weight: 500; color: #262626; }
 
-/* 右侧主聊天区 */
-.chat-main {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  background-color: #f5f5f5;
-}
+/*微信气泡*/
+.message-area { flex: 1; padding: 20px; background-color: #f5f5f5; } /* 微信经典的浅灰背景 */
+.message-wrapper { display: flex; margin-bottom: 24px; align-items: flex-start; }
+.message-wrapper.is-me { justify-content: flex-end; }
+.message-content { max-width: 60%; margin: 0 12px; display: flex; flex-direction: column; }
 
-.empty-state {
-  align-items: center;
-  justify-content: center;
-  color: #909399;
-}
-.empty-icon { font-size: 50px; margin-bottom: 20px; }
+.message-header { display: flex; align-items: baseline; margin-bottom: 6px; }
+.me-header { justify-content: flex-end; }
+.sender-name { font-size: 12px; color: #8c8c8c; }
+.chat-time { font-size: 11px; color: #bfbfbf; margin: 0 8px; }
+.read-status { font-size: 11px; color: #bfbfbf; }
+.read-status.is-read { color: #1890ff; }
 
-.chat-header {
-  height: 60px;
-  padding: 0 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background-color: #f5f5f5;
-  border-bottom: 1px solid #e4e7ed;
-  font-size: 18px;
-  font-weight: bold;
-}
-
-/* 聊天气泡区域 */
-.message-area {
-  flex: 1;
-  padding: 20px;
-}
-
-.message-wrapper {
-  display: flex;
-  margin-bottom: 20px;
-  align-items: flex-start;
-}
-
-.message-wrapper.is-me {
-  justify-content: flex-end;
-}
-
-.message-content {
-  max-width: 60%;
-  margin: 0 15px;
-}
-
-.sender-name {
-  font-size: 12px;
-  color: #909399;
-  margin-bottom: 4px;
-}
-
-.is-me .sender-name {
-  text-align: right;
-}
-
+/*微信绿与白色气泡设计 */
 .bubble {
-  padding: 10px 15px;
+  padding: 10px 14px;
   border-radius: 8px;
   font-size: 14px;
   line-height: 1.5;
+  color: #333;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05); /* 极轻微的阴影替代硬边框 */
+  border: none;
   word-break: break-all;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
 }
-
 .is-other .bubble {
-  background-color: #fff;
-  color: #333;
-  border-top-left-radius: 0;
+  background-color: #ffffff;
+  border-top-left-radius: 2px; /* 模拟微信尖角 */
 }
-
 .is-me .bubble {
-  background-color: #95ec69;
-  color: #333;
-  border-top-right-radius: 0;
+  background-color: #95ec69; /* 经典微信绿 */
+  border-top-right-radius: 2px;
 }
 
-/* 底部输入区 */
+.chat-image { max-width: 240px; border-radius: 4px; display: block; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+
+/* 底部操作区 */
 .chat-footer {
-  height: 160px;
-  background-color: #fff;
-  border-top: 1px solid #e4e7ed;
-  padding: 10px 20px;
+  height: auto;
+  min-height: 150px;
+  flex-shrink: 0;
+  background-color: #ffffff;
+  border-top: 1px solid #ebeef5;
   display: flex;
   flex-direction: column;
 }
+.action-bar { padding: 8px 15px; display: flex; align-items: center; border-bottom: 1px solid #fafafa; }
+.tool-btn { border: none; padding: 4px 8px; height: auto; color: #595959; font-size: 13px; background: transparent; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.tool-btn:hover { color: #1890ff; background-color: #f5f5f5; border-radius: 2px; }
+.text-warning { color: #faad14; }
 
-.chat-footer :deep(.el-textarea__inner) {
-  border: none;
-  box-shadow: none;
-  padding: 5px 0;
-  font-size: 14px;
-}
+.flat-textarea { flex: 1; }
+.flat-textarea :deep(.el-textarea__inner) { border: none; box-shadow: none; border-radius: 0; padding: 10px 15px 5px; font-size: 14px; height: 100%; }
+.flat-textarea :deep(.el-textarea__inner:focus) { box-shadow: none; }
 
-.action-bar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  margin-top: 10px;
-}
+.send-action { padding: 5px 15px 15px; display: flex; justify-content: flex-end; align-items: center; }
+.tip { font-size: 12px; color: #bfbfbf; margin-right: 15px; }
+.flat-btn { border-radius: 2px; padding: 0 20px; font-weight: 400; }
 
-.tip {
-  font-size: 12px;
-  color: #999;
-  margin-right: 15px;
-}
+/* 收款卡片融入气泡流 */
+.fee-card { width: 240px; background-color: #ffffff; border-radius: 6px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+.is-me .fee-card { border-top-right-radius: 2px; }
+.is-other .fee-card { border-top-left-radius: 2px; }
+.fee-card-top { background-color: #fa9d3b; padding: 15px; display: flex; align-items: center; color: white; }
+.fee-icon { width: 32px; height: 32px; background-color: rgba(255,255,255,0.2); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: bold; margin-right: 12px; }
+.fee-title { font-size: 13px; margin-bottom: 4px; opacity: 0.9; }
+.fee-amount { font-size: 18px; font-weight: bold; }
+.fee-card-bottom { padding: 10px 15px; display: flex; justify-content: center; background-color: #ffffff; }
+.view-detail { font-size: 12px; color: #8c8c8c; cursor: pointer; display: flex; align-items: center; }
+.view-detail:hover { color: #1890ff; }
+.paid-text { color: #52c41a; font-size: 13px; }
+.w-full { width: 100%; }
 
-/*群聊人数 */
-.member-count { color: #909399; font-size: 12px; margin-left: 5px; font-weight: normal; }
-.header-member-count { color: #909399; font-size: 15px; margin-left: 8px; font-weight: normal; }
+/* 收款表单 UI */
+.fee-form-container { padding: 0 10px; }
+.fee-row { display: flex; margin-bottom: 20px; }
+.align-center { align-items: center; }
+.fee-label { width: 80px; font-size: 14px; color: #595959; flex-shrink: 0; line-height: 32px; }
+.flat-radio :deep(.el-radio-button__inner) { border-radius: 2px; box-shadow: none !important; border: 1px solid #dcdfe6; }
+.flat-radio :deep(.el-radio-button:first-child .el-radio-button__inner) { border-left: 1px solid #dcdfe6; }
 
-/* 已读/未读状态样式 */
-.read-status {
-  font-size: 12px;
-  color: #909399;
-  margin-right: 8px;
-  margin-bottom: 5px;
-  white-space: nowrap;
-}
-.read-status.is-read { color: #409EFF; } /* 已读变成亮蓝色 */
+.target-selection { margin-bottom: 20px; padding: 15px; background-color: #fafafa; border: 1px solid #ebeef5; border-radius: 2px; }
+.selection-title { font-size: 13px; color: #8c8c8c; margin-bottom: 12px; }
+.flat-checkbox-group .el-checkbox { margin-right: 10px; margin-bottom: 10px; border-radius: 2px; }
 
-/* 修复徽标和头像对齐 */
-.badge-item { display: flex; }
+.amount-setting-area { border-top: 1px dashed #ebeef5; padding-top: 20px; }
+.individual-amount-list { max-height: 200px; overflow-y: auto; padding-right: 10px; }
+.individual-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #fafafa; }
+.stu-name { font-size: 14px; color: #262626; }
+.flat-input-number :deep(.el-input__wrapper) { border-radius: 2px; }
+.w-120 { width: 130px; }
+.text-hint { font-size: 13px; color: #bfbfbf; text-align: center; padding: 20px 0; }
+
+.dialog-footer-layout { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+.total-display { font-size: 14px; color: #595959; }
+.total-number { font-size: 20px; font-weight: bold; color: #f5222d; }
 </style>

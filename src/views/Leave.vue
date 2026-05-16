@@ -4,7 +4,9 @@
       <template #header>
         <div class="card-header">
           <span>📅 请假审批</span>
-          <el-button v-if="currentUser.role === 'parent'" type="primary" size="small" @click="handleAdd">发起请假</el-button>
+          <el-button v-if="['parent', 'student'].includes(currentUser.role)" type="primary" size="small" @click="handleAdd">
+            发起请假
+          </el-button>
         </div>
       </template>
 
@@ -54,7 +56,7 @@
     <el-dialog v-model="dialogVisible" title="填写请假单" width="400px">
       <el-form :model="form" label-width="80px">
         <el-form-item label="请假学生">
-          <el-input v-model="childName" readonly placeholder="正在自动获取您的孩子信息..." style="font-weight: bold; --el-input-text-color: #303133; background-color: #f5f7fa;"></el-input>
+          <el-input v-model="childName" readonly placeholder="正在获取信息..." style="font-weight: bold; --el-input-text-color: #303133; background-color: #f5f7fa;"></el-input>
         </el-form-item>
         <el-form-item label="起止时间">
           <el-date-picker v-model="form.timeRange" type="datetimerange" range-separator="至" start-placeholder="开始时间" end-placeholder="结束时间" style="width: 100%;" />
@@ -80,15 +82,16 @@ const tableData = ref([])
 const dialogVisible = ref(false)
 const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
 
-const form = reactive({ studentId: 1, timeRange: [], reason: '' })
+const form = reactive({ studentId: null, timeRange: [], reason: '' })
+const childName = ref('')
 
-const childName = ref('') //用来在表单上显示孩子姓名
-
-//查询列表时，把自己的身份牌(role)和身份证号(userId)一起递过去
+// 🌟 核心：请求体中追加 classId 以配合后端的班主任数据隔离
 const fetchLeaves = async () => {
   try {
-    const res = await axios.get(`http://localhost:8080/leave/list?role=${currentUser.role}&userId=${currentUser.userId}`)
-    tableData.value = res.data
+    const classIdParam = currentUser.classId ? `&classId=${currentUser.classId}` : ''
+    const res = await axios.get(`http://localhost:8080/leave/list?role=${currentUser.role}&userId=${currentUser.userId}${classIdParam}`)
+    // 按时间倒序，最新的请假排在最上面
+    tableData.value = res.data.sort((a, b) => new Date(b.startTime) - new Date(a.startTime))
   } catch (error) {
     console.error('获取请假列表失败', error)
   }
@@ -96,23 +99,28 @@ const fetchLeaves = async () => {
 
 onMounted(() => { fetchLeaves() })
 
-//点击发起请假时，先去查孩子！
+// 🌟 核心：兼容学生本人直接发起请假的逻辑
 const handleAdd = async () => {
-  try {
-    // 根据当前登录家长的 userId 去查对应的学生
-    const res = await axios.get(`http://localhost:8080/admin/student/findByParent?parentId=${currentUser.userId}`)
+  form.timeRange = []
+  form.reason = ''
 
+  // 1. 如果是学生本人点击
+  if (currentUser.role === 'student') {
+    form.studentId = currentUser.userId
+    childName.value = currentUser.name || '本人'
+    dialogVisible.value = true
+    return
+  }
+
+  // 2. 如果是家长点击
+  try {
+    const res = await axios.get(`http://localhost:8080/admin/student/findByParent?parentId=${currentUser.userId}`)
     if (res.data && res.data.length > 0) {
-      // 查到了！自动把第一个孩子的 ID 塞进表单，把名字显示在页面上
       const myChild = res.data[0]
       form.studentId = myChild.studentId
       childName.value = myChild.name
-
-      form.timeRange = []
-      form.reason = ''
-      dialogVisible.value = true // 数据准备好后，再弹出窗口
+      dialogVisible.value = true
     } else {
-      // 如果没查到（比如管理员还没给这个家长绑定孩子）
       ElMessage.warning('系统未找到您绑定的学生档案，请联系班主任进行绑定！')
     }
   } catch (error) {
@@ -140,16 +148,15 @@ const saveData = async () => {
   }
 }
 
-// 🌟 新增：班主任点击审批按钮的方法
 const handleApprove = async (leaveId, status) => {
   try {
     await axios.post('http://localhost:8080/leave/approve', {
       leaveId: leaveId,
       status: status,
-      approverId: currentUser.userId // 🌟 把当前登录的班主任 ID 传过去，留下证据！
+      approverId: currentUser.userId
     })
     ElMessage.success(status === 1 ? '已同意该请假' : '已驳回该请假')
-    fetchLeaves() // 刷新列表，状态立刻改变
+    fetchLeaves()
   } catch (error) {
     ElMessage.error('审批操作失败')
   }

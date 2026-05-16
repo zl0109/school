@@ -43,6 +43,8 @@
       <el-menu-item index="/layout/teacher-manage">教师管理</el-menu-item>
       <el-menu-item index="/layout/student-manage">学生管理</el-menu-item>
       <el-menu-item index="/layout/parent-manage">家长管理</el-menu-item>
+      <el-menu-item index="/layout/notice">通知管理</el-menu-item>
+      <el-menu-item index="/layout/fee">缴费管理</el-menu-item>
     </el-menu>
 
     <el-main class="main" :class="{'admin-main': currentUser.role === 'admin'}">
