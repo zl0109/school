@@ -14,10 +14,9 @@
               <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"></path>
             </svg>
           </div>
-          <span class="brand-name">家校通家校互动系统</span>
+          <span class="brand-name">家校通</span>
         </div>
         <h1 class="visual-title">构建智慧校园新生态</h1>
-        <p class="visual-desc">基于数据驱动的现代化教育连接枢纽，打破信息孤岛，让家校沟通更高效、更纯粹。</p>
       </div>
 
       <div class="login-panel">

@@ -48,7 +48,7 @@
     </el-row>
 
     <el-row :gutter="20" style="margin-top: 25px;">
-      <el-col :span="14">
+      <el-col :span="24">
         <el-card class="box-card" shadow="never">
           <template #header>
             <div class="card-header">
@@ -63,19 +63,6 @@
             <el-descriptions-item label="服务器架构">前后端分离设计</el-descriptions-item>
             <el-descriptions-item label="安全状态"><el-tag type="success">运行良好</el-tag></el-descriptions-item>
           </el-descriptions>
-        </el-card>
-      </el-col>
-
-      <el-col :span="10">
-        <el-card class="box-card" shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span>📌 待办事项</span>
-            </div>
-          </template>
-          <div style="height: 180px; display: flex; align-items: center; justify-content: center;">
-            <el-empty description="当前暂无待处理的审核任务" :image-size="80"></el-empty>
-          </div>
         </el-card>
       </el-col>
     </el-row>

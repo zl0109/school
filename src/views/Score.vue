@@ -47,9 +47,16 @@
 
             <div class="header-right">
               <el-select v-model="selectedClass" placeholder="请先选择要管理的班级" style="width: 200px; margin-right: 15px;">
-                <el-option v-for="c in classList" :key="c.classId" :label="c.className" :value="c.classId" />
+                <el-option v-for="c in classList" :key="c.classId" :label="c.className" :value="c.classId"/>
               </el-select>
-              <el-button type="primary" class="standard-btn" :disabled="!selectedClass" @click="handleAddScore">录入本班成绩</el-button>
+
+              <el-button type="success" class="standard-btn" :disabled="!selectedClass" @click="handleExportExcel">导出成绩</el-button>
+
+              <el-button type="warning" class="standard-btn" :disabled="!selectedClass" @click="triggerImportExcel">导入成绩</el-button>
+
+              <input ref="excelInputRef" type="file" accept=".xlsx,.xls" style="display: none" @change="handleImportExcel"/>
+
+              <el-button type="primary" class="standard-btn" :disabled="!selectedClass" @click="handleAddScore">手动录入</el-button>
             </div>
           </div>
         </template>
@@ -204,6 +211,7 @@ const allSubjects = ['语文', '数学', '英语', '物理', '化学', '生物',
 const currentView = ref('examList')
 const selectedExam = ref('')
 const selectedClass = ref(null)
+const excelInputRef = ref(null)
 
 const dialogVisible = ref(false)
 const isEditMode = ref(false)
@@ -482,6 +490,101 @@ const handleDeleteStudentScore = (row) => {
       ElMessage.error('删除失败')
     }
   }).catch(() => {})
+}
+
+// 导出当前考试、当前班级的成绩 Excel
+const handleExportExcel = async () => {
+  if (!selectedExam.value) {
+    return ElMessage.warning('请先选择考试场次')
+  }
+
+  if (!selectedClass.value) {
+    return ElMessage.warning('请先选择班级')
+  }
+
+  try {
+    const res = await axios.get('http://localhost:8080/score/export', {
+      params: {
+        examName: selectedExam.value,
+        classId: selectedClass.value
+      },
+      responseType: 'blob'
+    })
+
+    const blob = new Blob([res.data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })
+
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+
+    const classObj = classList.value.find(c => c.classId === selectedClass.value)
+    const className = classObj ? classObj.className : '班级'
+
+    link.href = url
+    link.download = `${selectedExam.value}-${className}-成绩表.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+
+    window.URL.revokeObjectURL(url)
+    ElMessage.success('成绩表导出成功')
+  } catch (error) {
+    console.error(error)
+    ElMessage.error('导出失败，请检查后端接口是否正常')
+  }
+}
+
+// 点击“导入Excel”按钮后，打开文件选择窗口
+const triggerImportExcel = () => {
+  if (!selectedExam.value) {
+    return ElMessage.warning('请先选择考试场次')
+  }
+
+  if (!selectedClass.value) {
+    return ElMessage.warning('请先选择班级')
+  }
+
+  excelInputRef.value && excelInputRef.value.click()
+}
+
+// 导入 Excel 文件
+const handleImportExcel = async (event) => {
+  const file = event.target.files[0]
+
+  if (!file) {
+    return
+  }
+
+  const fileName = file.name.toLowerCase()
+  if (!fileName.endsWith('.xlsx') && !fileName.endsWith('.xls')) {
+    event.target.value = ''
+    return ElMessage.warning('请上传 Excel 文件')
+  }
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('examName', selectedExam.value)
+
+  try {
+    const res = await axios.post('http://localhost:8080/score/import', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data'
+      }
+    })
+
+    if (res.data && res.data.code === 200) {
+      ElMessage.success(res.data.msg || '成绩导入成功')
+      await fetchList()
+    } else {
+      ElMessage.error(res.data.msg || '成绩导入失败')
+    }
+  } catch (error) {
+    console.error(error)
+    ElMessage.error('导入失败，请检查 Excel 格式或后端接口')
+  } finally {
+    event.target.value = ''
+  }
 }
 </script>
 
